@@ -23,16 +23,29 @@ jobs:
       - name: Download official 26.3 server.jar
         run: |
           mkdir -p work
-          MANIFEST_URL=$(curl -s https://mojang.com | python3 -c "import sys, json; data = json.load(sys.stdin); print(next(v['url'] for v in data['versions'] if v['id'] == '26.3'))")
-          SERVER_URL=$(curl -s "$MANIFEST_URL" | python3 -c "import sys, json; print(json.load(sys.stdin)['downloads']['server']['url'])")
-          curl -L "$SERVER_URL" -o work/server.jar
+          python3 -c "
+          import urllib.request, json
+          req = urllib.request.Request('https://mojang.com', headers={'User-Agent': 'Mozilla/5.0'})
+          manifest = json.loads(urllib.request.urlopen(req).read().decode())
+          v_url = next(v['url'] for v in manifest['versions'] if v['id'] == '26.3')
+          req2 = urllib.request.Request(v_url, headers={'User-Agent': 'Mozilla/5.0'})
+          v_data = json.loads(urllib.request.urlopen(req2).read().decode())
+          s_url = v_data['downloads']['server']['url']
+          print('Downloading:', s_url)
+          urllib.request.urlretrieve(s_url, 'work/server.jar')
+          "
+          ls -lh work/server.jar
 
       - name: Prepare game files
         run: |
-          cargo run --release -p horizon-prepare -- --prepare --server-jar work/server.jar --output work/derived
+          cargo run --release -p horizon-prepare -- --prepare --server-jar work/server.jar
+          mkdir -p work/out
+          cp -r ~/.local/share/horizon/* work/out/ 2>/dev/null || true
+          cp -r derived* work/out/ 2>/dev/null || true
+          ls -la work/out/
 
       - name: Upload derived assets
         uses: actions/upload-artifact@v4
         with:
           name: horizon-derived-26.3
-          path: work/derived/
+          path: work/out/
