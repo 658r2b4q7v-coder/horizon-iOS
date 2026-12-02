@@ -1,32 +1,38 @@
-name: mojang republish
-# Hourly: does Mojang's version manifest list a pinned-version JSON that research-lock.json does not know?
-# If so, one issue "Mojang republished <version>: <sha8>" with the hashes and a lock snippet
-# (tools/ci/mojang_republish.py). Reads only Mojang's public manifest.
-#   gh workflow run "mojang republish" -f dry_run=true
+name: Build 26.3 Game Files
+
 on:
-  schedule:
-    - cron: '23 * * * *'  # hourly: a republished JSON breaks horizon-prepare for every new player until accepted
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: Only print what it would do with issues
-        type: boolean
-        default: false
-permissions:
-  contents: read
-  issues: write
-concurrency:
-  group: mojang-republish
-  cancel-in-progress: false
 
 jobs:
-  check:
-    # One of our small runners (label horizon-light, docs/ci-runners.md): main's script, Mojang's public manifest.
-    runs-on: ${{ vars.SELF_HOSTED_CI != 'off' && fromJSON('["self-hosted", "linux", "horizon-light"]') || 'ubuntu-latest' }}
-    timeout-minutes: 10
+  build-assets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - name: Check the manifest
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 tools/ci/mojang_republish.py ${{ inputs.dry_run && '--dry-run' || '' }}
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Download official 26.3 server.jar
+        run: |
+          mkdir -p work
+          MANIFEST_URL=$(curl -s https://mojang.com | python3 -c "import sys, json; data = json.load(sys.stdin); print(next(v['url'] for v in data['versions'] if v['id'] == '26.3'))")
+          SERVER_URL=$(curl -s "$MANIFEST_URL" | python3 -c "import sys, json; print(json.load(sys.stdin)['downloads']['server']['url'])")
+          curl -L "$SERVER_URL" -o work/server.jar
+
+      - name: Prepare game files
+        run: |
+          cargo run --release -p horizon-prepare -- --prepare --server-jar work/server.jar --output work/derived
+
+      - name: Upload derived assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: horizon-derived-26.3
+          path: work/derived/
